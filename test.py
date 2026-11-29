@@ -31,7 +31,16 @@ def run(*command, cwd):
     sys.stdout.write(result.stdout)
     sys.stdout.write(result.stderr)
     if result.returncode != 0:
-        sys.exit(f"{Path(command[0]).name} ended with {result.returncode}.")
+        name = Path(command[0]).name
+        # A failed Clang command runs once more with -v, which prints the GCC
+        # installation Clang chose, the folders it searches and the linker's
+        # command line, so the log shows why it failed.
+        if name.startswith("clang") and not name.endswith(".exe"):
+            verbose = [str(command[0]), "-v", *(str(part) for part in command[1:])]
+            again = subprocess.run(verbose, cwd=cwd, capture_output=True, text=True, check=False)
+            sys.stdout.write(again.stdout)
+            sys.stdout.write(again.stderr)
+        sys.exit(f"{name} ended with {result.returncode}.")
     return result.stdout
 
 

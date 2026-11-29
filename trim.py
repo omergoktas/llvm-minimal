@@ -9,7 +9,13 @@ them as llvm-minimal-<version>-<host>.tar.xz in the output folder, under one
 top folder of the same name. Every kept file stays byte for byte as LLVM built
 it: nothing is stripped, rebuilt or patched.
 
-    python3 trim.py --version 23.1.5 --host linux-arm64 --out dist
+On Linux it adds one file of GCC's beside them, the C++ runtime that LLVM's
+programs need, as lib/libstdc++.so.6, with its license (CXX_RUNTIME below).
+
+The version is LLVM's, such as 23.1.5, or LLVM's with -<n> for a later
+repackaging of the same LLVM release, such as 23.1.5-1:
+
+    python3 trim.py --version 23.1.5-1 --host linux-arm64 --out dist
 
 It needs the zstd, tar and xz programs, as an Ubuntu runner of GitHub has
 them. GH_TOKEN, when set, is sent to GitHub's API, which then allows more
@@ -19,6 +25,7 @@ requests an hour.
 import argparse
 import fnmatch
 import hashlib
+import io
 import json
 import os
 import re
@@ -91,6 +98,47 @@ KEEP = {
 # share folder, whose lists only the Linux sanitizers read.
 OPTIONAL = {"bin/clang-[0-9]*", "lib/clang/*/share/*"}
 
+# The C++ runtime that LLVM's Linux programs run on. LLVM builds them on Ubuntu
+# 22.04 against GCC 12's libstdc++, so clang and lld need its GLIBCXX_3.4.30,
+# which a system with an older GCC lacks: on Rocky Linux 9, whose libstdc++ is
+# GCC 11's, they did not start. Ubuntu 22.04's own GCC 12 library needs glibc
+# 2.34 at most, Rocky 9's, and LLVM's programs look for their libraries in
+# $ORIGIN/../lib before the system's, so lib/libstdc++.so.6 serves them on any
+# system. It only runs LLVM's programs: the archive has no unversioned
+# libstdc++.so, so a link with -lstdc++ still takes the build machine's own
+# library. Each file is Ubuntu's package at Launchpad's permanent address, with
+# the SHA-256 that the jammy-updates index lists for it, whose own SHA-256 the
+# index's signed InRelease names; the license is that of the package
+# gcc-12-base, to which the runtime package's documentation folder points.
+CXX_RUNTIME = {
+    "linux-amd64": {
+        "library": (
+            "https://launchpadlibrarian.net/843559197/libstdc++6_12.3.0-1ubuntu1~22.04.3_amd64.deb",
+            "29ef3d289b272704b75141906c8f683db0f2bdb0942061366691333bfb289bdc",
+            "usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.30",
+        ),
+        "license": (
+            "https://launchpadlibrarian.net/843559020/gcc-12-base_12.3.0-1ubuntu1~22.04.3_amd64.deb",
+            "7f9253b7e0976f0526fc21346c73ee006e185a7b2f2f865048ea78a2af55bc8d",
+            "usr/share/doc/gcc-12-base/copyright",
+        ),
+    },
+    "linux-arm64": {
+        "library": (
+            "https://launchpadlibrarian.net/843500961/libstdc++6_12.3.0-1ubuntu1~22.04.3_arm64.deb",
+            "59d244119e6129c7e9c0897491c0e210e925d15881b2dedcf8965ceb4fbf1aa3",
+            "usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.30",
+        ),
+        "license": (
+            "https://launchpadlibrarian.net/843500887/gcc-12-base_12.3.0-1ubuntu1~22.04.3_arm64.deb",
+            "b2bc566681989941dd059d6391b01c41854857f26d83c53358287d620dfb0fd4",
+            "usr/share/doc/gcc-12-base/copyright",
+        ),
+    },
+}
+# Where the runtime and its license go in the archive.
+CXX_RUNTIME_TARGETS = {"library": "lib/libstdc++.so.6", "license": "LICENSE-libstdc++.TXT"}
+
 
 def request(url):
     headers = {"User-Agent": "llvm-minimal"}
@@ -122,7 +170,47 @@ def download(url, path, sha256):
             digest.update(piece)
             f.write(piece)
     if digest.hexdigest() != sha256:
-        sys.exit(f"{url} has the SHA-256 {digest.hexdigest()}, but GitHub lists {sha256}.")
+        sys.exit(f"{url} has the SHA-256 {digest.hexdigest()}, but {sha256} is expected.")
+
+
+def deb_member(deb, member, target):
+    """Writes one file of a Debian package to target. A package is an ar
+    archive whose data.tar member, compressed with zstd, xz or gzip, holds the
+    files; zstd decompresses the first, and tarfile the others."""
+    data = deb.read_bytes()
+    if not data.startswith(b"!<arch>\n"):
+        sys.exit(f"{deb.name} is no Debian package.")
+    offset = 8
+    while offset + 60 <= len(data):
+        header = data[offset : offset + 60]
+        name = header[:16].decode().strip().rstrip("/")
+        size = int(header[48:58].decode().strip())
+        body = data[offset + 60 : offset + 60 + size]
+        offset += 60 + size + (size & 1)
+        if not name.startswith("data.tar"):
+            continue
+        if name.endswith(".zst"):
+            body = subprocess.run(["zstd", "-dc"], input=body, capture_output=True, check=True).stdout
+        with tarfile.open(fileobj=io.BytesIO(body)) as tar:
+            for entry in tar:
+                if entry.isfile() and entry.name.removeprefix("./") == member:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(tar.extractfile(entry).read())
+                    target.chmod(entry.mode & 0o755)
+                    return
+        sys.exit(f"{deb.name} has no {member}.")
+    sys.exit(f"{deb.name} has no data.tar member.")
+
+
+def add_cxx_runtime(host, folder, temp):
+    """Adds GCC's C++ runtime and its license to a Linux archive's files."""
+    for part, (url, sha256, member) in CXX_RUNTIME[host].items():
+        deb = temp / url.rsplit("/", 1)[1]
+        print(f"Downloading {deb.name}", flush=True)
+        download(url, deb, sha256)
+        deb_member(deb, member, folder / CXX_RUNTIME_TARGETS[part])
+        deb.unlink()
+        print(f"  {CXX_RUNTIME_TARGETS[part]} from {deb.name}, {sha256}", flush=True)
 
 
 def unpack_kept(archive, patterns, folder):
@@ -166,12 +254,16 @@ def check_links(folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--version", required=True, help="LLVM's version, such as 23.1.5")
+    parser.add_argument(
+        "--version", required=True, help="LLVM's version, such as 23.1.5, with -<n> for a repackaging, such as 23.1.5-1"
+    )
     parser.add_argument("--host", required=True, choices=sorted(ARCHIVES), help="the system the toolchain runs on")
     parser.add_argument("--out", required=True, type=Path, help="the folder the archive goes into")
     args = parser.parse_args()
-    if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
-        sys.exit(f"{args.version} is not an LLVM version such as 23.1.5.")
+    match = re.fullmatch(r"(\d+\.\d+\.\d+)(-\d+)?", args.version)
+    if not match:
+        sys.exit(f"{args.version} is no version such as 23.1.5 or 23.1.5-1.")
+    llvm_version = match.group(1)
 
     name = f"llvm-minimal-{args.version}-{args.host}"
     patterns = KEEP[args.host.split("-")[0]]
@@ -180,8 +272,8 @@ def main():
     args.out = args.out.resolve()
     with tempfile.TemporaryDirectory() as temp:
         temp = Path(temp)
-        source = ARCHIVES[args.host].format(version=args.version)
-        url, sha256 = release_asset(args.version, source)
+        source = ARCHIVES[args.host].format(version=llvm_version)
+        url, sha256 = release_asset(llvm_version, source)
         print(f"Downloading {source}", flush=True)
         download(url, temp / source, sha256)
         print(f"{source} matches the SHA-256 that GitHub lists, {sha256}", flush=True)
@@ -192,9 +284,11 @@ def main():
         if missing:
             sys.exit(f"{source} has no file for {', '.join(missing)}.")
         check_links(folder)
-        with request(LICENSE_URL.format(version=args.version)) as answer:
+        with request(LICENSE_URL.format(version=llvm_version)) as answer:
             (folder / "LICENSE.TXT").write_bytes(answer.read())
         (temp / source).unlink()
+        if args.host in CXX_RUNTIME:
+            add_cxx_runtime(args.host, folder, temp)
 
         # The same files give the same archive: sorted names, no owner, and
         # LLVM's own file times.

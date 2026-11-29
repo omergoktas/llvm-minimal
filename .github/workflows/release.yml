@@ -4,14 +4,15 @@ name: Release
 
 # Makes one release of llvm-minimal from one LLVM release, by hand: a job for
 # each host cuts LLVM's archive down with trim.py, a job on each host itself
-# checks the result with test.py, and the last job publishes the four
-# archives with their checksums and GitHub's attestation of how they were
-# built, under the tag v<version>.
+# checks the result with test.py, as do two jobs that run the Linux archives in
+# Rocky Linux 9, whose C++ runtime is older than the one LLVM built them
+# against, and the last job publishes the four archives with their checksums
+# and GitHub's attestation of how they were built, under the tag v<version>.
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: LLVM's version, such as 23.1.5
+        description: LLVM's version, such as 23.1.5, with -<n> for a repackaging of it, such as 23.1.5-1
         required: true
         type: string
 
@@ -88,9 +89,50 @@ jobs:
     - name: Build and run small programs with it
       run: python test.py dist/*.tar.xz
 
+  # Rocky Linux 9's libstdc++ is GCC 11's, older than the GCC 12 one LLVM
+  # builds its Linux programs against, so these jobs prove that the runtime
+  # the archive carries in lib serves them, and that its own glibc needs fit
+  # Rocky 9's 2.34. The image is named by its tag, so each run takes Rocky's
+  # updates; dnf brings Rocky's GCC for its start files and libraries, which
+  # Clang links with, and Rocky's Python 3.12 for test.py.
+  test-rocky:
+    name: Test ${{ matrix.host }} in Rocky Linux 9
+    needs: trim
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        include:
+          - host: linux-amd64
+            runner: ubuntu-24.04
+          - host: linux-arm64
+            runner: ubuntu-24.04-arm
+    steps:
+    - name: Download the scripts
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Retrieve the archive
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ matrix.host }}
+        path: dist
+
+    - name: Build and run small programs with it in Rocky Linux 9
+      env:
+        IMAGE: rockylinux/rockylinux:9
+      run: |
+        docker run --rm -i -v "$PWD:$PWD" -w "$PWD" \
+          -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+          "$IMAGE" bash -euo pipefail -s <<'EOF'
+        dnf install -y --setopt=install_weak_deps=False gcc libstdc++-devel glibc-devel python3.12 > /dev/null
+        python3.12 test.py dist/*.tar.xz
+        EOF
+
   publish:
     name: Publish
-    needs: test
+    needs: [test, test-rocky]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -120,7 +162,7 @@ jobs:
         REPOSITORY: ${{ github.repository }}
       run: |
         {
-          echo "LLVM $VERSION's own release builds for Linux and Windows on AMD64 and ARM64, cut down to the files a C++ build needs: the compiler, LLD, the archivers and Clang's resource folder. Every file is byte for byte as LLVM built it, from LLVM's archives whose SHA-256 matched the digests GitHub lists for them."
+          echo "LLVM ${VERSION%%-*}'s own release builds for Linux and Windows on AMD64 and ARM64, cut down to the files a C++ build needs: the compiler, LLD, the archivers and Clang's resource folder. Every one of those files is byte for byte as LLVM built it, from LLVM's archives whose SHA-256 matched the digests GitHub lists for them. The Linux archives also carry the C++ runtime LLVM's programs need, Ubuntu 22.04's GCC 12 libstdc++, as lib/libstdc++.so.6 with its license, so they run on systems with an older one, such as Rocky Linux 9."
           echo
           echo '```'
           cat dist/SHA256SUMS

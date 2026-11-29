@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: LLVM's version, such as 23.1.5, with -<n> for a repackaging of it, such as 23.1.5-1
+        description: LLVM's version, such as 23.1.5
         required: true
         type: string
 
@@ -165,7 +165,7 @@ jobs:
         REPOSITORY: ${{ github.repository }}
       run: |
         {
-          echo "LLVM ${VERSION%%-*}'s own release builds for Linux and Windows on AMD64 and ARM64, cut down to the files a C++ build needs: the compiler, LLD, the archivers and Clang's resource folder. Every one of those files is byte for byte as LLVM built it, from LLVM's archives whose SHA-256 matched the digests GitHub lists for them. The Linux archives also carry the C++ runtime LLVM's programs need, Ubuntu 22.04's GCC 12 libstdc++, as lib/libstdc++.so.6 with its license, so they run on systems with an older one, such as Rocky Linux 9."
+          echo "LLVM $VERSION's own release builds for Linux and Windows on AMD64 and ARM64, cut down to the files a C++ build needs: the compiler, LLD, the archivers and Clang's resource folder. Every one of those files is byte for byte as LLVM built it, from LLVM's archives whose SHA-256 matched the digests GitHub lists for them. The Linux archives also carry the C++ runtime LLVM's programs need, Ubuntu 22.04's GCC 12 libstdc++, as lib/libstdc++.so.6 with its license, so they run on systems with an older one, such as Rocky Linux 9."
           echo
           echo '```'
           cat dist/SHA256SUMS

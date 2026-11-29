@@ -20,11 +20,9 @@ The list itself is `KEEP` in [`trim.py`](trim.py).
 
 LLVM builds its Linux programs on Ubuntu 22.04 against GCC 12's C++ runtime, so `clang` and `lld` need its `GLIBCXX_3.4.30`, which a system with an older GCC lacks: on Rocky Linux 9, whose runtime is GCC 11's, they do not start. So each Linux archive carries Ubuntu 22.04's own GCC 12 runtime, from the package `libstdc++6` at version `12.3.0-1ubuntu1~22.04.3`, checked by its SHA-256, as `lib/libstdc++.so.6`. LLVM's programs look for their libraries in `$ORIGIN/../lib` before the system's, so they find it there. It needs glibc 2.34 at most, which Rocky 9 has. It serves only to run LLVM's programs: the archive has no unversioned `libstdc++.so`, so a program that Clang links with `-lstdc++` still takes the build machine's own runtime.
 
-A version with `-<n>`, such as `23.1.5-1`, is a later packing of the same LLVM release, such as the first that carried the runtime.
-
 ## How a Release Is Made
 
-The `Release` workflow, started by hand with the version, such as `23.1.5` or `23.1.5-1`:
+The `Release` workflow, started by hand with LLVM's version, such as `23.1.5`:
 
 1. downloads LLVM's archive of each host from [LLVM's GitHub release](https://github.com/llvm/llvm-project/releases) and checks its SHA-256 against the digest GitHub lists for it;
 2. keeps only the files `trim.py` names, adds the C++ runtime on Linux, and packs them;

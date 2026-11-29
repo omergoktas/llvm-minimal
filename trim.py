@@ -12,10 +12,7 @@ it: nothing is stripped, rebuilt or patched.
 On Linux it adds one file of GCC's beside them, the C++ runtime that LLVM's
 programs need, as lib/libstdc++.so.6, with its license (CXX_RUNTIME below).
 
-The version is LLVM's, such as 23.1.5, or LLVM's with -<n> for a later
-repackaging of the same LLVM release, such as 23.1.5-1:
-
-    python3 trim.py --version 23.1.5-1 --host linux-arm64 --out dist
+    python3 trim.py --version 23.1.5 --host linux-arm64 --out dist
 
 It needs the zstd, tar and xz programs, as an Ubuntu runner of GitHub has
 them. GH_TOKEN, when set, is sent to GitHub's API, which then allows more
@@ -254,16 +251,12 @@ def check_links(folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--version", required=True, help="LLVM's version, such as 23.1.5, with -<n> for a repackaging, such as 23.1.5-1"
-    )
+    parser.add_argument("--version", required=True, help="LLVM's version, such as 23.1.5")
     parser.add_argument("--host", required=True, choices=sorted(ARCHIVES), help="the system the toolchain runs on")
     parser.add_argument("--out", required=True, type=Path, help="the folder the archive goes into")
     args = parser.parse_args()
-    match = re.fullmatch(r"(\d+\.\d+\.\d+)(-\d+)?", args.version)
-    if not match:
-        sys.exit(f"{args.version} is no version such as 23.1.5 or 23.1.5-1.")
-    llvm_version = match.group(1)
+    if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
+        sys.exit(f"{args.version} is not an LLVM version such as 23.1.5.")
 
     name = f"llvm-minimal-{args.version}-{args.host}"
     patterns = KEEP[args.host.split("-")[0]]
@@ -272,8 +265,8 @@ def main():
     args.out = args.out.resolve()
     with tempfile.TemporaryDirectory() as temp:
         temp = Path(temp)
-        source = ARCHIVES[args.host].format(version=llvm_version)
-        url, sha256 = release_asset(llvm_version, source)
+        source = ARCHIVES[args.host].format(version=args.version)
+        url, sha256 = release_asset(args.version, source)
         print(f"Downloading {source}", flush=True)
         download(url, temp / source, sha256)
         print(f"{source} matches the SHA-256 that GitHub lists, {sha256}", flush=True)
@@ -284,7 +277,7 @@ def main():
         if missing:
             sys.exit(f"{source} has no file for {', '.join(missing)}.")
         check_links(folder)
-        with request(LICENSE_URL.format(version=llvm_version)) as answer:
+        with request(LICENSE_URL.format(version=args.version)) as answer:
             (folder / "LICENSE.TXT").write_bytes(answer.read())
         (temp / source).unlink()
         if args.host in CXX_RUNTIME:

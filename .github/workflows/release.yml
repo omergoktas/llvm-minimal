@@ -94,7 +94,10 @@ jobs:
   # the archive carries in lib serves them, and that its own glibc needs fit
   # Rocky 9's 2.34. The image is named by its tag, so each run takes Rocky's
   # updates; dnf brings Rocky's GCC for its start files and libraries, which
-  # Clang links with, and Rocky's Python 3.12 for test.py.
+  # Clang links with, and Rocky's Python 3.12 for test.py. It is gcc-c++, not
+  # libstdc++-devel alone, because Rocky's x86_64 packages put the link
+  # libstdc++.so, which -lstdc++ needs, into gcc-c++, and only the aarch64
+  # ones into libstdc++-devel; gcc-c++ brings libstdc++-devel with it.
   test-rocky:
     name: Test ${{ matrix.host }} in Rocky Linux 9
     needs: trim
@@ -126,7 +129,7 @@ jobs:
         docker run --rm -i -v "$PWD:$PWD" -w "$PWD" \
           -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
           "$IMAGE" bash -euo pipefail -s <<'EOF'
-        dnf install -y --setopt=install_weak_deps=False gcc libstdc++-devel glibc-devel python3.12 > /dev/null
+        dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ glibc-devel python3.12 > /dev/null
         python3.12 test.py dist/*.tar.xz
         EOF
 

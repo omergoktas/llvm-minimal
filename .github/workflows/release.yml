@@ -92,14 +92,19 @@ jobs:
   # Rocky Linux 9's libstdc++ is GCC 11's, older than the GCC 12 one LLVM
   # builds its Linux programs against, so these jobs prove that the runtime
   # the archive carries in lib serves them, and that its own glibc needs fit
-  # Rocky 9's 2.34. The image is named by its tag, so each run takes Rocky's
-  # updates; dnf brings Rocky's GCC for its start files and libraries, which
-  # Clang links with, and Rocky's Python 3.12 for test.py. It is gcc-c++, not
-  # libstdc++-devel alone, because Rocky's x86_64 packages put the link
-  # libstdc++.so, which -lstdc++ needs, into gcc-c++, and only the aarch64
-  # ones into libstdc++-devel; gcc-c++ brings libstdc++-devel with it.
+  # Rocky 9's 2.34. They run Rocky 9.0, the first RHEL 9, named by its digest,
+  # with the packages of that release from Rocky's vault: the image's own
+  # repository files name the newest release's, so they are pointed at the
+  # vault, and the job fails when any other address stays active. dnf brings
+  # Rocky's GCC for its start files and libraries, which Clang links with. It
+  # is gcc-c++, not libstdc++-devel alone, because Rocky's x86_64 packages put
+  # the link libstdc++.so, which -lstdc++ needs, into gcc-c++, and only the
+  # aarch64 ones into libstdc++-devel; gcc-c++ brings libstdc++-devel with it.
+  # RHEL 9.0 has no Python 3.12, which test.py needs, so test.py runs on
+  # Astral's standalone build of it, which needs glibc 2.17, checked by its
+  # SHA-256.
   test-rocky:
-    name: Test ${{ matrix.host }} in Rocky Linux 9
+    name: Test ${{ matrix.host }} in Rocky Linux 9.0
     needs: trim
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
@@ -108,8 +113,12 @@ jobs:
         include:
           - host: linux-amd64
             runner: ubuntu-24.04
+            python: https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16+20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
+            python-sha256: ce4f6d0a6cfdb3bed6e44c2f9affd85943c76a42e25ad3a259002f31d6fb8a20
           - host: linux-arm64
             runner: ubuntu-24.04-arm
+            python: https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16+20261026-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz
+            python-sha256: bb4b6392670c5d3f93876996fcaa19858a4a413a0c7720144c18b0d6f1f0db2d
     steps:
     - name: Download the scripts
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -122,15 +131,32 @@ jobs:
         name: ${{ matrix.host }}
         path: dist
 
-    - name: Build and run small programs with it in Rocky Linux 9
+    - name: Build and run small programs with it in Rocky Linux 9.0
       env:
-        IMAGE: rockylinux/rockylinux:9
+        IMAGE: rockylinux/rockylinux:9.0@sha256:ae6a9dde882e4234324850d6fadf15c6a9cfc8a064052fd87530efe0f775dea2
+        VAULT: '9.0'
+        PYTHON_URL: ${{ matrix.python }}
+        PYTHON_SHA256: ${{ matrix.python-sha256 }}
       run: |
         docker run --rm -i -v "$PWD:$PWD" -w "$PWD" \
           -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+          -e VAULT -e PYTHON_URL -e PYTHON_SHA256 \
           "$IMAGE" bash -euo pipefail -s <<'EOF'
-        dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ glibc-devel python3.12 > /dev/null
-        python3.12 test.py dist/*.tar.xz
+        repos=(/etc/yum.repos.d/rocky.repo /etc/yum.repos.d/rocky-extras.repo)
+        sed -i \
+          -e 's|^mirrorlist=|#mirrorlist=|' \
+          -e "s|^#\{0,1\}baseurl=http://dl.rockylinux.org/\$contentdir/\$releasever/|baseurl=https://dl.rockylinux.org/vault/rocky/$VAULT/|" \
+          "${repos[@]}"
+        if grep -h -e '^mirrorlist=' -e '^metalink=' -e '^baseurl=http://' "${repos[@]}"; then
+          echo "An address other than the $VAULT vault is still active"
+          exit 1
+        fi
+        dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ glibc-devel > /dev/null
+        rpm -q glibc gcc-c++
+        curl -fsSL -o /tmp/python.tar.gz "$PYTHON_URL"
+        echo "$PYTHON_SHA256  /tmp/python.tar.gz" | sha256sum -c -
+        tar -xzf /tmp/python.tar.gz -C /opt
+        /opt/python/bin/python3.12 test.py dist/*.tar.xz
         EOF
 
   publish:

@@ -3,11 +3,15 @@
 name: Release
 
 # Makes one release of llvm-minimal from one LLVM release, by hand: a job for
-# each host cuts LLVM's archive down with trim.py, a job on each host itself
-# checks the result with test.py, as do two jobs that run the Linux archives in
-# Rocky Linux 9, whose C++ runtime is older than the one LLVM built them
-# against, and the last job publishes the four archives with their checksums
-# and GitHub's attestation of how they were built, under the tag v<version>.
+# each host and kind cuts LLVM's archive down with trim.py, the build archive
+# that a C++ build needs and the clangd archive that a developer's machine
+# needs, a job on each host itself checks the result with test.py, as do the
+# jobs that run the Linux archives in Rocky Linux 9, whose C++ runtime is older
+# than the one LLVM built them against, and the last job publishes the eight
+# archives with their checksums and GitHub's attestation of how they were
+# built, under the tag v<version>. A release that exists already only gains
+# the archives it lacks and their lines in its SHA256SUMS, so the archives it
+# published never change.
 on:
   workflow_dispatch:
     inputs:
@@ -31,12 +35,13 @@ defaults:
 
 jobs:
   trim:
-    name: Trim ${{ matrix.host }}
+    name: Trim ${{ matrix.kind }} ${{ matrix.host }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       matrix:
         host: [linux-amd64, linux-arm64, windows-amd64, windows-arm64]
+        kind: [build, clangd]
     steps:
     - name: Download the scripts
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,23 +52,27 @@ jobs:
       env:
         VERSION: ${{ inputs.version }}
         HOST: ${{ matrix.host }}
+        KIND: ${{ matrix.kind }}
         GH_TOKEN: ${{ github.token }}
-      run: python3 trim.py --version "$VERSION" --host "$HOST" --out dist
+      run: python3 trim.py --kind "$KIND" --version "$VERSION" --host "$HOST" --out dist
 
     - name: Keep the archive for the test and the release
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: ${{ matrix.host }}
+        name: ${{ matrix.kind }}-${{ matrix.host }}
         path: dist
         if-no-files-found: error
 
+  # Each entry of include adds its runner to both kinds of its host
   test:
-    name: Test ${{ matrix.host }}
+    name: Test ${{ matrix.kind }} ${{ matrix.host }}
     needs: trim
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
       matrix:
+        host: [linux-amd64, linux-arm64, windows-amd64, windows-arm64]
+        kind: [build, clangd]
         include:
           - host: linux-amd64
             runner: ubuntu-24.04
@@ -82,11 +91,11 @@ jobs:
     - name: Retrieve the archive
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
-        name: ${{ matrix.host }}
+        name: ${{ matrix.kind }}-${{ matrix.host }}
         path: dist
 
     # The runners' Python is python on Windows, where no python3 exists
-    - name: Build and run small programs with it
+    - name: Build and run small programs with it, or check code with clangd
       run: python test.py dist/*.tar.xz
 
   # Rocky Linux 9's libstdc++ is GCC 11's, older than the GCC 12 one LLVM
@@ -104,12 +113,14 @@ jobs:
   # Astral's standalone build of it, which needs glibc 2.17, checked by its
   # SHA-256.
   test-rocky:
-    name: Test ${{ matrix.host }} in Rocky Linux 9.0
+    name: Test ${{ matrix.kind }} ${{ matrix.host }} in Rocky Linux 9.0
     needs: trim
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
       matrix:
+        host: [linux-amd64, linux-arm64]
+        kind: [build, clangd]
         include:
           - host: linux-amd64
             runner: ubuntu-24.04
@@ -128,10 +139,10 @@ jobs:
     - name: Retrieve the archive
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
-        name: ${{ matrix.host }}
+        name: ${{ matrix.kind }}-${{ matrix.host }}
         path: dist
 
-    - name: Build and run small programs with it in Rocky Linux 9.0
+    - name: Build and run small programs with it, or check code with clangd, in Rocky Linux 9.0
       env:
         IMAGE: rockylinux/rockylinux:9.0@sha256:ae6a9dde882e4234324850d6fadf15c6a9cfc8a064052fd87530efe0f775dea2
         VAULT: '9.0'
@@ -169,20 +180,47 @@ jobs:
       id-token: write
       attestations: write
     steps:
-    - name: Retrieve the four archives
+    - name: Retrieve the eight archives
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         path: dist
         merge-multiple: true
 
+    # A release that exists keeps every file it has: only the archives it lacks
+    # go into publish, and its SHA256SUMS, downloaded there, gains their lines.
+    # So a release made before the clangd archives existed gains them, and its
+    # build archives stay the ones that projects have locked.
+    - name: Choose the archives the release lacks
+      env:
+        VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ github.token }}
+        REPOSITORY: ${{ github.repository }}
+      run: |
+        mkdir publish
+        published=""
+        if gh release view "v$VERSION" --repo "$REPOSITORY" > /dev/null 2>&1; then
+          published=$(gh release view "v$VERSION" --repo "$REPOSITORY" --json assets --jq '.assets[].name')
+          gh release download "v$VERSION" --repo "$REPOSITORY" --pattern SHA256SUMS --dir publish
+        fi
+        for archive in dist/*.tar.xz; do
+          if ! grep -qxF "$(basename "$archive")" <<< "$published"; then
+            mv "$archive" publish/
+          fi
+        done
+        if ! compgen -G 'publish/*.tar.xz' > /dev/null; then
+          echo "The release v$VERSION has every archive already."
+          exit 1
+        fi
+        ls publish
+
     - name: Write their checksums
-      working-directory: dist
-      run: sha256sum -- *.tar.xz > SHA256SUMS
+      working-directory: publish
+      run: sha256sum -- *.tar.xz >> SHA256SUMS
 
     - name: Attest how they were built
       uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
       with:
-        subject-path: dist/*.tar.xz
+        subject-path: publish/*.tar.xz
 
     - name: Publish them under the tag v<version>
       env:
@@ -191,10 +229,16 @@ jobs:
         REPOSITORY: ${{ github.repository }}
       run: |
         {
-          echo "LLVM $VERSION's own release builds for Linux and Windows on AMD64 and ARM64, cut down to the files a C++ build needs: the compiler, LLD, the archivers and Clang's resource folder. Every one of those files is byte for byte as LLVM built it, from LLVM's archives whose SHA-256 matched the digests GitHub lists for them. The Linux archives also carry the C++ runtime LLVM's programs need, Ubuntu 22.04's GCC 12 libstdc++, as lib/libstdc++.so.6 with its license, so they run on systems with an older one, such as Rocky Linux 9."
+          echo "LLVM $VERSION's own release builds for Linux and Windows on AMD64 and ARM64, cut down to two kinds of archive. llvm-minimal-$VERSION-<host> holds the files a C++ build needs: the compiler, LLD, the archivers and Clang's resource folder. llvm-minimal-clangd-$VERSION-<host> holds what a developer's machine adds for an editor: clangd and Clang's headers. Every one of those files is byte for byte as LLVM built it, from LLVM's archives whose SHA-256 matched the digests GitHub lists for them. The Linux archives also carry the C++ runtime LLVM's programs need, Ubuntu 22.04's GCC 12 libstdc++, as lib/libstdc++.so.6 with its license, so they run on systems with an older one, such as Rocky Linux 9."
           echo
           echo '```'
-          cat dist/SHA256SUMS
+          cat publish/SHA256SUMS
           echo '```'
         } > notes.md
-        gh release create "v$VERSION" dist/*.tar.xz dist/SHA256SUMS --repo "$REPOSITORY" --title "LLVM $VERSION" --notes-file notes.md
+        if gh release view "v$VERSION" --repo "$REPOSITORY" > /dev/null 2>&1; then
+          gh release upload "v$VERSION" publish/*.tar.xz --repo "$REPOSITORY"
+          gh release upload "v$VERSION" publish/SHA256SUMS --clobber --repo "$REPOSITORY"
+          gh release edit "v$VERSION" --notes-file notes.md --repo "$REPOSITORY"
+        else
+          gh release create "v$VERSION" publish/*.tar.xz publish/SHA256SUMS --repo "$REPOSITORY" --title "LLVM $VERSION" --notes-file notes.md
+        fi

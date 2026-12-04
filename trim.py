@@ -9,10 +9,15 @@ them as llvm-minimal-<version>-<host>.tar.xz in the output folder, under one
 top folder of the same name. Every kept file stays byte for byte as LLVM built
 it: nothing is stripped, rebuilt or patched.
 
+With --kind clangd it packs the files that KEEP_CLANGD names instead, for a
+developer's machine rather than a build: clangd, the C++ language server that
+editors run, and Clang's headers, as llvm-minimal-clangd-<version>-<host>.tar.xz.
+
 On Linux it adds one file of GCC's beside them, the C++ runtime that LLVM's
 programs need, as lib/libstdc++.so.6, with its license (CXX_RUNTIME below).
 
     python3 trim.py --version 23.1.5 --host linux-arm64 --out dist
+    python3 trim.py --kind clangd --version 23.1.5 --host linux-arm64 --out dist
 
 It needs the zstd, tar and xz programs, as an Ubuntu runner of GitHub has
 them. GH_TOKEN, when set, is sent to GitHub's API, which then allows more
@@ -94,6 +99,16 @@ KEEP = {
 # LLVM's Linux archives have no clang-<major> and its Windows archives no
 # share folder, whose lists only the Linux sanitizers read.
 OPTIONAL = {"bin/clang-[0-9]*", "lib/clang/*/share/*"}
+
+# The files of the clangd archive, which a developer's machine needs and a
+# build does not: clangd, the language server that editors run, and Clang's
+# headers, with which it reads code as the compiler does. It finds them in
+# lib/clang/<major> beside its bin folder, as clang does. It is a single
+# program, with nothing else of LLVM's to load.
+KEEP_CLANGD = {
+    "linux": ["bin/clangd", "lib/clang/*/include/*"],
+    "windows": ["bin/clangd.exe", "lib/clang/*/include/*"],
+}
 
 # The C++ runtime that LLVM's Linux programs run on. LLVM builds them on Ubuntu
 # 22.04 against GCC 12's libstdc++, so clang and lld need its GLIBCXX_3.4.30,
@@ -254,12 +269,23 @@ def main():
     parser.add_argument("--version", required=True, help="LLVM's version, such as 23.1.5")
     parser.add_argument("--host", required=True, choices=sorted(ARCHIVES), help="the system the toolchain runs on")
     parser.add_argument("--out", required=True, type=Path, help="the folder the archive goes into")
+    parser.add_argument(
+        "--kind",
+        choices=["build", "clangd"],
+        default="build",
+        help="build packs what a C++ build needs, clangd the language server for a developer's machine",
+    )
     args = parser.parse_args()
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
         sys.exit(f"{args.version} is not an LLVM version such as 23.1.5.")
 
-    name = f"llvm-minimal-{args.version}-{args.host}"
-    patterns = KEEP[args.host.split("-")[0]]
+    system = args.host.split("-")[0]
+    if args.kind == "clangd":
+        name = f"llvm-minimal-clangd-{args.version}-{args.host}"
+        patterns = KEEP_CLANGD[system]
+    else:
+        name = f"llvm-minimal-{args.version}-{args.host}"
+        patterns = KEEP[system]
     args.out.mkdir(parents=True, exist_ok=True)
     # Packing runs in the temporary folder, so the result needs a full path
     args.out = args.out.resolve()

@@ -14,7 +14,12 @@ builds small programs with its files alone, on the system the archive is for:
   program's DLL list read by llvm-objdump. The program avoids the C runtime
   because MSVC's headers and libraries are not part of the archive.
 
+A clangd archive, llvm-minimal-clangd-*, is checked on either system by
+starting clangd and having it check a file whose headers only Clang's own
+folder holds, with the system's include folders left out.
+
     python3 test.py dist/llvm-minimal-23.1.5-linux-arm64.tar.xz
+    python3 test.py dist/llvm-minimal-clangd-23.1.5-linux-arm64.tar.xz
 """
 
 import platform
@@ -95,6 +100,26 @@ def test_windows(bin, work):
     run(bin / "llvm-objdump.exe", "-p", "start.exe", cwd=work)
 
 
+def test_clangd(bin, work):
+    """clangd --check parses one file as an editor would and ends with an
+    error when the file has one, such as a header it cannot find. Without
+    the system's include folders (-nostdlibinc), stddef.h and stdint.h can
+    only come from Clang's own folder in the archive."""
+    clangd = bin / ("clangd.exe" if platform.system() == "Windows" else "clangd")
+    run(clangd, "--version", cwd=work)
+    (work / "check.c").write_text(
+        "#include <stddef.h>\n#include <stdint.h>\nsize_t width(int32_t x) { return sizeof x; }\n"
+    )
+    (work / "compile_flags.txt").write_text("-nostdlibinc\n")
+    result = subprocess.run(
+        [str(clangd), f"--check={work / 'check.c'}"], cwd=work, capture_output=True, text=True, check=False
+    )
+    sys.stdout.write(result.stderr[-2000:])
+    if result.returncode != 0:
+        sys.exit(f"clangd --check ended with {result.returncode}.")
+    expect(result.stderr, "All checks completed, 0 errors", "clangd --check")
+
+
 def main():
     archive = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as temp:
@@ -104,7 +129,9 @@ def main():
         (top,) = temp.iterdir()
         work = temp / "work"
         work.mkdir()
-        if platform.system() == "Windows":
+        if archive.name.startswith("llvm-minimal-clangd-"):
+            test_clangd(top / "bin", work)
+        elif platform.system() == "Windows":
             test_windows(top / "bin", work)
         else:
             test_linux(top / "bin", work)

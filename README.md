@@ -8,13 +8,17 @@ Every one of LLVM's files is byte for byte as LLVM built it: nothing is stripped
 
 ## What Each Archive Holds
 
-Each release has one archive a host, `llvm-minimal-<version>-<host>.tar.xz`, with the hosts `linux-amd64`, `linux-arm64`, `windows-amd64` and `windows-arm64`, and a `SHA256SUMS` file. Each archive has one top folder of its own name, which holds:
+Each release has two archives a host, with the hosts `linux-amd64`, `linux-arm64`, `windows-amd64` and `windows-arm64`, and a `SHA256SUMS` file: the build archive, `llvm-minimal-<version>-<host>.tar.xz`, with what a C++ build needs, and the clangd archive, `llvm-minimal-clangd-<version>-<host>.tar.xz`, with what a developer's machine adds for an editor ("The clangd Archives" below). Each archive has one top folder of its own name. A build archive holds:
 
 - **Linux:** `bin/clang` with its other names (`clang++`, `clang-cl`, `clang-cpp`), LLD as `lld` with `ld.lld` and `lld-link`, and `llvm-ar` with `llvm-ranlib` and `llvm-lib`; the other names are symbolic links, as in LLVM's archive. Also `lib/libstdc++.so.6`, GCC 12's C++ runtime, with its license as `LICENSE-libstdc++.TXT`.
 - **Windows:** `clang-cl.exe`, `lld-link.exe`, `llvm-lib.exe`, `llvm-ar.exe`, `llvm-ranlib.exe`, `llvm-rc.exe` and `llvm-objdump.exe`.
 - **Both:** Clang's resource folder, `lib/clang/<major>`, with its headers, its runtime libraries, which the sanitizers need, and the sanitizers' lists; and LLVM's license, `LICENSE.TXT`.
 
 The list itself is `KEEP` in [`trim.py`](trim.py).
+
+## The clangd Archives
+
+clangd is the C++ language server that editors run, such as VS Code's and VSCodium's clangd extension; no build needs it, so it has archives of its own, which a developer's machine installs beside the build archive and CI never downloads. Each holds `bin/clangd` (`clangd.exe` on Windows), a single program, with Clang's headers, `lib/clang/<major>/include`, with which it reads code as the compiler does, and LLVM's license; the Linux ones also carry the same C++ runtime as the build archives. The list is `KEEP_CLANGD` in [`trim.py`](trim.py), which packs them with `--kind clangd`. LLVM publishes no build for macOS on AMD64, so there are none for macOS; there, Xcode's clangd serves.
 
 ## Why the Linux Archives Carry a C++ Runtime
 
@@ -25,9 +29,9 @@ LLVM builds its Linux programs on Ubuntu 22.04 against GCC 12's C++ runtime, so 
 The `Release` workflow, started by hand with LLVM's version, such as `23.1.5`:
 
 1. downloads LLVM's archive of each host from [LLVM's GitHub release](https://github.com/llvm/llvm-project/releases) and checks its SHA-256 against the digest GitHub lists for it;
-2. keeps only the files `trim.py` names, adds the C++ runtime on Linux, and packs them;
-3. tests each archive on its own host with [`test.py`](test.py), by building and running small programs with it: on Linux with ThinLTO through LLD, a static library and the sanitizers, on Windows with clang-cl, lld-link, llvm-lib and llvm-rc; and tests both Linux archives again in Rocky Linux 9, whose own C++ runtime is too old for LLVM's programs;
-4. publishes the archives under the tag `v<version>`, with their checksums and GitHub's attestation of the run that built them, which `gh attestation verify <archive> --repo omergoktas/llvm-minimal` checks.
+2. keeps only the files `trim.py` names, adds the C++ runtime on Linux, and packs them, once for each kind of archive;
+3. tests each archive on its own host with [`test.py`](test.py): a build archive by building and running small programs with it, on Linux with ThinLTO through LLD, a static library and the sanitizers, on Windows with clang-cl, lld-link, llvm-lib and llvm-rc; a clangd archive by having clangd check a file whose headers only Clang's own folder holds; and tests every Linux archive again in Rocky Linux 9, whose own C++ runtime is too old for LLVM's programs;
+4. publishes the archives under the tag `v<version>`, with their checksums and GitHub's attestation of the run that built them, which `gh attestation verify <archive> --repo omergoktas/llvm-minimal` checks. A release that exists already gains only the archives it lacks, with their lines in its `SHA256SUMS`, so an archive it published never changes.
 
 ## License
 

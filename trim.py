@@ -9,15 +9,15 @@ them as llvm-minimal-<version>-<host>.tar.xz in the output folder, under one
 top folder of the same name. Every kept file stays byte for byte as LLVM built
 it: nothing is stripped, rebuilt or patched.
 
-With --kind clangd it packs the files that KEEP_CLANGD names instead, for a
-developer's machine rather than a build: clangd, the C++ language server that
-editors run, and Clang's headers, as llvm-minimal-clangd-<version>-<host>.tar.xz.
+With --kind tools it packs the files that KEEP_TOOLS names instead, for a
+developer's machine rather than a build: clangd, clang-format, clang-tidy and
+Clang's headers, as llvm-minimal-tools-<version>-<host>.tar.xz.
 
 On Linux it adds one file of GCC's beside them, the C++ runtime that LLVM's
 programs need, as lib/libstdc++.so.6, with its license (CXX_RUNTIME below).
 
     python3 trim.py --version 23.1.5 --host linux-arm64 --out dist
-    python3 trim.py --kind clangd --version 23.1.5 --host linux-arm64 --out dist
+    python3 trim.py --kind tools --version 23.1.5 --host linux-arm64 --out dist
 
 It needs the zstd, tar and xz programs, as an Ubuntu runner of GitHub has
 them. GH_TOKEN, when set, is sent to GitHub's API, which then allows more
@@ -46,6 +46,7 @@ LICENSE_URL = "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-{vers
 ARCHIVES = {
     "linux-amd64": "LLVM-{version}-Linux-X64.tar.zst",
     "linux-arm64": "LLVM-{version}-Linux-ARM64.tar.zst",
+    "macos-arm64": "LLVM-{version}-macOS-ARM64.tar.zst",
     "windows-amd64": "clang+llvm-{version}-x86_64-pc-windows-msvc.tar.zst",
     "windows-arm64": "clang+llvm-{version}-aarch64-pc-windows-msvc.tar.zst",
 }
@@ -79,6 +80,23 @@ KEEP = {
         "bin/llvm-lib",
         *RESOURCES,
     ],
+    # On macOS LLVM's programs are single files with symbolic links for their
+    # other names, including ld64.lld for Mach-O linking.
+    "macos": [
+        "bin/clang",
+        "bin/clang-[0-9]*",
+        "bin/clang++",
+        "bin/clang-cl",
+        "bin/clang-cpp",
+        "bin/lld",
+        "bin/ld64.lld",
+        "bin/ld.lld",
+        "bin/lld-link",
+        "bin/llvm-ar",
+        "bin/llvm-ranlib",
+        "bin/llvm-lib",
+        *RESOURCES,
+    ],
     # On Windows every name is a copy of its program, so only the names an
     # MSVC-style build calls are kept: clang-cl compiles, lld-link links,
     # llvm-lib packs static libraries, llvm-ar and llvm-ranlib are the same
@@ -100,14 +118,15 @@ KEEP = {
 # share folder, whose lists only the Linux sanitizers read.
 OPTIONAL = {"bin/clang-[0-9]*", "lib/clang/*/share/*"}
 
-# The files of the clangd archive, which a developer's machine needs and a
-# build does not: clangd, the language server that editors run, and Clang's
-# headers, with which it reads code as the compiler does. It finds them in
-# lib/clang/<major> beside its bin folder, as clang does. It is a single
-# program, with nothing else of LLVM's to load.
-KEEP_CLANGD = {
-    "linux": ["bin/clangd", "lib/clang/*/include/*"],
-    "windows": ["bin/clangd.exe", "lib/clang/*/include/*"],
+# The files of the tools archive, which a developer's machine needs and a
+# build does not: clangd (language server), clang-format (code formatter),
+# clang-tidy (linter), and Clang's headers, with which clangd and clang-tidy
+# read code as the compiler does. They find them in lib/clang/<major> beside
+# their bin folder, as clang does.
+KEEP_TOOLS = {
+    "linux": ["bin/clangd", "bin/clang-format", "bin/clang-tidy", "lib/clang/*/include/*"],
+    "macos": ["bin/clangd", "bin/clang-format", "bin/clang-tidy", "lib/clang/*/include/*"],
+    "windows": ["bin/clangd.exe", "bin/clang-format.exe", "bin/clang-tidy.exe", "lib/clang/*/include/*"],
 }
 
 # The C++ runtime that LLVM's Linux programs run on. LLVM builds them on Ubuntu
@@ -271,20 +290,20 @@ def main():
     parser.add_argument("--out", required=True, type=Path, help="the folder the archive goes into")
     parser.add_argument(
         "--kind",
-        choices=["build", "clangd"],
-        default="build",
-        help="build packs what a C++ build needs, clangd the language server for a developer's machine",
+        choices=["toolchain", "tools"],
+        default="toolchain",
+        help="toolchain packs what a C++ build needs, tools packs clangd, clang-format and clang-tidy",
     )
     args = parser.parse_args()
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
         sys.exit(f"{args.version} is not an LLVM version such as 23.1.5.")
 
     system = args.host.split("-")[0]
-    if args.kind == "clangd":
-        name = f"llvm-minimal-clangd-{args.version}-{args.host}"
-        patterns = KEEP_CLANGD[system]
+    if args.kind == "tools":
+        name = f"llvm-minimal-tools-{args.version}-{args.host}"
+        patterns = KEEP_TOOLS[system]
     else:
-        name = f"llvm-minimal-{args.version}-{args.host}"
+        name = f"llvm-minimal-toolchain-{args.version}-{args.host}"
         patterns = KEEP[system]
     args.out.mkdir(parents=True, exist_ok=True)
     # Packing runs in the temporary folder, so the result needs a full path

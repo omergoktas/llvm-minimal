@@ -3,15 +3,15 @@
 name: Release
 
 # Makes one release of llvm-minimal from one LLVM release, by hand: a job for
-# each host and kind cuts LLVM's archive down with trim.py, the build archive
-# that a C++ build needs and the clangd archive that a developer's machine
-# needs, a job on each host itself checks the result with test.py, as do the
-# jobs that run the Linux archives in Rocky Linux 9, whose C++ runtime is older
-# than the one LLVM built them against, and the last job publishes the eight
-# archives with their checksums and GitHub's attestation of how they were
-# built, under the tag v<version>. A release that exists already only gains
-# the archives it lacks and their lines in its SHA256SUMS, so the archives it
-# published never change.
+# each host and kind cuts LLVM's archive down with trim.py, the toolchain
+# archive that a C++ build needs and the tools archive (clangd, clang-format
+# and clang-tidy) that a developer's machine needs, a job on each host itself
+# checks the result with test.py, as do the jobs that run the Linux archives in
+# Rocky Linux 9, whose C++ runtime is older than the one LLVM built them
+# against, and the last job publishes the ten archives with their checksums and
+# GitHub's attestation of how they were built, under the tag v<version>. A
+# release that exists already only gains the archives it lacks and their lines
+# in its SHA256SUMS, so the archives it published never change.
 on:
   workflow_dispatch:
     inputs:
@@ -40,8 +40,8 @@ jobs:
     timeout-minutes: 30
     strategy:
       matrix:
-        host: [linux-amd64, linux-arm64, windows-amd64, windows-arm64]
-        kind: [build, clangd]
+        host: [linux-amd64, linux-arm64, macos-arm64, windows-amd64, windows-arm64]
+        kind: [toolchain, tools]
     steps:
     - name: Download the scripts
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,13 +71,15 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        host: [linux-amd64, linux-arm64, windows-amd64, windows-arm64]
-        kind: [build, clangd]
+        host: [linux-amd64, linux-arm64, macos-arm64, windows-amd64, windows-arm64]
+        kind: [toolchain, tools]
         include:
           - host: linux-amd64
             runner: ubuntu-24.04
           - host: linux-arm64
             runner: ubuntu-24.04-arm
+          - host: macos-arm64
+            runner: macos-15
           - host: windows-amd64
             runner: windows-2025
           - host: windows-arm64
@@ -94,9 +96,14 @@ jobs:
         name: ${{ matrix.kind }}-${{ matrix.host }}
         path: dist
 
-    # The runners' Python is python on Windows, where no python3 exists
-    - name: Build and run small programs with it, or check code with clangd
-      run: python test.py dist/*.tar.xz
+    # Windows runners have python alone, while macOS has python3 alone
+    - name: Test the toolchain or tools archive
+      run: |
+        if command -v python3 > /dev/null 2>&1; then
+          python3 test.py dist/*.tar.xz
+        else
+          python test.py dist/*.tar.xz
+        fi
 
   # Rocky Linux 9's libstdc++ is GCC 11's, older than the GCC 12 one LLVM
   # builds its Linux programs against, so these jobs prove that the runtime
@@ -120,7 +127,7 @@ jobs:
     strategy:
       matrix:
         host: [linux-amd64, linux-arm64]
-        kind: [build, clangd]
+        kind: [toolchain, tools]
         include:
           - host: linux-amd64
             runner: ubuntu-24.04
@@ -142,7 +149,7 @@ jobs:
         name: ${{ matrix.kind }}-${{ matrix.host }}
         path: dist
 
-    - name: Build and run small programs with it, or check code with clangd, in Rocky Linux 9.0
+    - name: Test the toolchain or tools archive in Rocky Linux 9.0
       env:
         IMAGE: rockylinux/rockylinux:9.0@sha256:ae6a9dde882e4234324850d6fadf15c6a9cfc8a064052fd87530efe0f775dea2
         VAULT: '9.0'
@@ -180,7 +187,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-    - name: Retrieve the eight archives
+    - name: Retrieve the ten archives
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         path: dist
@@ -188,8 +195,8 @@ jobs:
 
     # A release that exists keeps every file it has: only the archives it lacks
     # go into publish, and its SHA256SUMS, downloaded there, gains their lines.
-    # So a release made before the clangd archives existed gains them, and its
-    # build archives stay the ones that projects have locked.
+    # So an existing release gains new archive kinds without changing the ones
+    # that projects have locked.
     - name: Choose the archives the release lacks
       env:
         VERSION: ${{ inputs.version }}
@@ -229,7 +236,7 @@ jobs:
         REPOSITORY: ${{ github.repository }}
       run: |
         {
-          echo "LLVM $VERSION's own release builds for Linux and Windows on AMD64 and ARM64, cut down to two kinds of archive. llvm-minimal-$VERSION-<host> holds the files a C++ build needs: the compiler, LLD, the archivers and Clang's resource folder. llvm-minimal-clangd-$VERSION-<host> holds what a developer's machine adds for an editor: clangd and Clang's headers. Every one of those files is byte for byte as LLVM built it, from LLVM's archives whose SHA-256 matched the digests GitHub lists for them. The Linux archives also carry the C++ runtime LLVM's programs need, Ubuntu 22.04's GCC 12 libstdc++, as lib/libstdc++.so.6 with its license, so they run on systems with an older one, such as Rocky Linux 9."
+          echo "LLVM $VERSION's own release builds for Linux, macOS ARM64 and Windows (all five hosts upstream LLVM publishes), cut down to two kinds of archive. llvm-minimal-toolchain-$VERSION-<host> holds the files a C++ build needs: the compiler, LLD, the archivers and Clang's resource folder. llvm-minimal-tools-$VERSION-<host> holds what a developer's machine adds: clangd, clang-format, clang-tidy and Clang's headers. Every one of those files is byte for byte as LLVM built it, from LLVM's archives whose SHA-256 matched the digests GitHub lists for them. The Linux archives also carry the C++ runtime LLVM's programs need, Ubuntu 22.04's GCC 12 libstdc++, as lib/libstdc++.so.6 with its license, so they run on systems with an older one, such as Rocky Linux 9."
           echo
           echo '```'
           cat publish/SHA256SUMS

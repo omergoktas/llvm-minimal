@@ -236,7 +236,12 @@ jobs:
         REPOSITORY: ${{ github.repository }}
       run: |
         {
-          echo "LLVM $VERSION's own release builds for Linux, macOS ARM64 and Windows (all five hosts upstream LLVM publishes), cut down to two kinds of archive. llvm-minimal-toolchain-$VERSION-<host> holds the files a C++ build needs: the compiler, LLD, the archivers and Clang's resource folder. llvm-minimal-tools-$VERSION-<host> holds what a developer's machine adds: clangd, clang-format, clang-tidy and Clang's headers. Every one of those files is byte for byte as LLVM built it, from LLVM's archives whose SHA-256 matched the digests GitHub lists for them. The Linux archives also carry the C++ runtime LLVM's programs need, Ubuntu 22.04's GCC 12 libstdc++, as lib/libstdc++.so.6 with its license, so they run on systems with an older one, such as Rocky Linux 9."
+          echo "Trimmed upstream LLVM $VERSION for all five official binary platforms (\`linux-amd64\`, \`linux-arm64\`, \`macos-arm64\`, \`windows-amd64\`, \`windows-arm64\`)."
+          echo
+          echo "- **\`llvm-minimal-toolchain-$VERSION-<host>.tar.xz\`**: compiler, LLD, archivers, and Clang resource directory."
+          echo "- **\`llvm-minimal-tools-$VERSION-<host>.tar.xz\`**: \`clangd\`, \`clang-format\`, \`clang-tidy\`, and Clang headers."
+          echo
+          echo "All LLVM files are unmodified from upstream (SHA-256 verified). Linux archives bundle Ubuntu 22.04's \`libstdc++.so.6\` so binaries run on older distros like Rocky Linux 9."
           echo
           echo '```'
           cat publish/SHA256SUMS

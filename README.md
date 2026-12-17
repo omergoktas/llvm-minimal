@@ -8,7 +8,7 @@ Every LLVM file is copied byte-for-byte from LLVM's official release archives af
 
 ## Archives
 
-Each `v<version>` release publishes two `.tar.xz` archives per platform, plus `SHA256SUMS` and GitHub build attestations:
+Each `v<version>` release publishes two `.tar.xz` archives per platform plus `SHA256SUMS`, with GitHub build-provenance attestations recorded for every archive in the repository's Attestations API:
 
 | Archive | Purpose | Contents |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ Triggered manually via GitHub Actions (`Release`) with an LLVM version (e.g. `23
 
 1. **Trim:** Downloads each upstream `.tar.zst`, verifies GitHub's SHA-256 digest, extracts kept files with [trim.py](trim.py), and packs `.tar.xz` archives.
 2. **Test:** Smoke-tests every archive natively on its own OS/arch with [test.py](test.py) (plus Rocky Linux 9.0 containers for Linux).
-3. **Publish:** Uploads archives, `SHA256SUMS`, and GitHub build-provenance attestations under `v<version>`.
+3. **Publish:** Uploads archives and `SHA256SUMS` under `v<version>`, and records GitHub build-provenance attestations for each archive.
 
 ## License
 

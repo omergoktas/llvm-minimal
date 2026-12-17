@@ -5,9 +5,9 @@
 The script downloads LLVM's own archive for one host from LLVM's GitHub
 release and checks its SHA-256 against the digest GitHub lists for that file.
 It then unpacks only the files that KEEP names, adds LLVM's license, and packs
-them as llvm-minimal-<version>-<host>.tar.xz in the output folder, under one
-top folder of the same name. Every kept file stays byte for byte as LLVM built
-it: nothing is stripped, rebuilt or patched.
+them as llvm-minimal-toolchain-<version>-<host>.tar.xz in the output folder,
+under one top folder of the same name. Every kept file stays byte for byte as
+LLVM built it: nothing is stripped, rebuilt or patched.
 
 With --kind tools it packs the files that KEEP_TOOLS names instead, for a
 developer's machine rather than a build: clangd, clang-format, clang-tidy and

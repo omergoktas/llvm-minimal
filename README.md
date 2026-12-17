@@ -27,7 +27,7 @@ Both Linux archives bundle Ubuntu 22.04's `libstdc++.so.6` (`12.3.0-1ubuntu1~22.
 
 Triggered manually via GitHub Actions (`Release`) with an LLVM version (e.g. `23.1.5`):
 
-1. **Trim:** Downloads each upstream `.tar.zst`, verifies GitHub's SHA-256 digest, extracts kept files with [trim.py](trim.py), and packs deterministic `.tar.xz` archives.
+1. **Trim:** Downloads each upstream `.tar.zst`, verifies GitHub's SHA-256 digest, extracts kept files with [trim.py](trim.py), and packs `.tar.xz` archives.
 2. **Test:** Smoke-tests every archive natively on its own OS/arch with [test.py](test.py) (plus Rocky Linux 9.0 containers for Linux).
 3. **Publish:** Uploads archives, `SHA256SUMS`, and GitHub build-provenance attestations under `v<version>`.
 

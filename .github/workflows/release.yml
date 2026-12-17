@@ -252,5 +252,5 @@ jobs:
           gh release upload "v$VERSION" publish/SHA256SUMS --clobber --repo "$REPOSITORY"
           gh release edit "v$VERSION" --notes-file notes.md --repo "$REPOSITORY"
         else
-          gh release create "v$VERSION" publish/*.tar.xz publish/SHA256SUMS --repo "$REPOSITORY" --title "LLVM $VERSION" --notes-file notes.md
+          gh release create "v$VERSION" publish/*.tar.xz publish/SHA256SUMS --repo "$REPOSITORY" --target "$GITHUB_SHA" --title "LLVM $VERSION" --notes-file notes.md
         fi

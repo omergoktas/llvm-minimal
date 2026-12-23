@@ -2,7 +2,7 @@
 
 # llvm-minimal
 
-Trimmed releases of upstream [LLVM](https://github.com/llvm/llvm-project/releases) for all five official binary platforms (`linux-amd64`, `linux-arm64`, `macos-arm64`, `windows-amd64`, `windows-arm64`).
+Trimmed releases of upstream [LLVM](https://github.com/llvm/llvm-project/releases) for the platforms it ships official binaries for: `linux-amd64`, `linux-arm64`, `macos-arm64`, `windows-amd64` and `windows-arm64`. A release leaves out a platform that the LLVM release has no archive for; its notes list the ones it holds.
 
 Every LLVM file is copied byte-for-byte from LLVM's official release archives after SHA-256 verification — nothing is stripped, patched, or rebuilt.
 
@@ -25,7 +25,11 @@ Both Linux archives bundle Ubuntu 22.04's `libstdc++.so.6` (`12.3.0-1ubuntu1~22.
 
 ## Release Workflow
 
-Triggered manually via GitHub Actions (`Release`) with an LLVM version (e.g. `23.1.5`):
+Triggered manually via GitHub Actions (`Release`) with an LLVM version (e.g. `23.1.5`) and the platforms to release, all five by default. Take out one that the LLVM release lacks, such as `macos-arm64` since 23.1.6; a later run with it adds its archives to the same release:
+
+```bash
+gh workflow run release.yml -f version=23.1.7 -f hosts='["linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64"]'
+```
 
 1. **Trim:** Downloads each upstream `.tar.zst`, verifies GitHub's SHA-256 digest, extracts kept files with [trim.py](trim.py), and packs `.tar.xz` archives.
 2. **Test:** Smoke-tests every archive natively on its own OS/arch with [test.py](test.py) (plus Rocky Linux 9.0 containers for Linux).
